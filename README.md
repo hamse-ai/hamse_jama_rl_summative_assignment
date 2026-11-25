@@ -43,6 +43,18 @@ uv run python -m training.dqn_training --steps 100000 --seed 7
 
 The trainer uses a TorchRL replay buffer and masks invalid actions during exploration, greedy action selection, and next-state value calculation. It saves a checkpoint under `models/dqn/` and episode logs under `logs/` by default. PyTorch is configured with its CPU wheel index for smaller, hardware-independent installs; training runs on CPU unless a CUDA-capable PyTorch build is selected.
 
+## Policy-gradient training
+
+Train REINFORCE, PPO, or A2C with the same masked categorical action policy:
+
+```bash
+uv run python -m training.pg_training reinforce --steps 100000
+uv run python -m training.pg_training ppo --steps 100000
+uv run python -m training.pg_training a2c --steps 100000
+```
+
+These runs save algorithm checkpoints under `models/pg/` and rollout logs under `logs/`. PPO uses clipped probability ratios over multiple update epochs; A2C uses a learned value baseline and generalized advantage estimates.
+
 ## Baseline evaluation
 
 Run all four baseline policies on the same episode seeds:
