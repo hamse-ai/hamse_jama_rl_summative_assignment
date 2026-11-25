@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MaternRoute | Referral Network</title>
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="topbar">
+        <div><span class="eyebrow">SIMULATED REFERRAL NETWORK</span><h1>MaternRoute</h1></div>
+        <div class="connection"><span id="connection-dot"></span><span id="connection-label">Connecting</span></div>
+      </header>
+      <section class="workspace">
+        <div class="scene-panel">
+          <div id="scene"></div>
+          <div class="scene-caption"><span class="live-dot"></span> SYNTHETIC NETWORK · NOT TO SCALE</div>
+          <div id="facility-labels"></div>
+        </div>
+        <aside class="control-panel">
+          <div class="section-label">SIMULATION SETUP</div>
+          <label>Operating scenario<select id="scenario"><option value="normal">Normal operations</option><option value="patient_surge">Patient surge</option><option value="resource_shortage">Resource shortage</option><option value="transport_disruption">Transportation disruption</option></select></label>
+          <label>Allocation policy<select id="policy"><option value="urgency_first">Urgency first</option><option value="fifo">First in, first out</option><option value="nearest_compatible">Nearest compatible</option><option value="random_valid">Random valid</option><option value="dqn">DQN checkpoint</option><option value="reinforce">REINFORCE checkpoint</option><option value="ppo">PPO checkpoint</option><option value="a2c">A2C checkpoint</option></select></label>
+          <label>Random seed<input id="seed" type="number" value="7" min="0" /></label>
+          <div class="button-row"><button id="start" class="primary">Start simulation</button><button id="reset">Reset</button></div>
+          <div class="divider"></div>
+          <div class="section-label">LIVE STATUS</div>
+          <div class="clock-card"><span>SIMULATION TIME</span><strong id="clock">—</strong><span id="policy-name">No run active</span></div>
+          <div class="metric-grid">
+            <div class="metric"><span>Waiting referrals</span><strong id="waiting">0</strong></div>
+            <div class="metric"><span>Overflow queue</span><strong id="overflow">0</strong></div>
+            <div class="metric"><span>Completed transfers</span><strong id="completed">0</strong></div>
+            <div class="metric"><span>Last step reward</span><strong id="reward">0.00</strong></div>
+          </div>
+          <div class="section-label action-title">LAST AGENT ACTION</div>
+          <div id="action-readout" class="action-readout">Waiting for simulation</div>
+          <div class="legend"><span><i class="urgency-high"></i>High urgency</span><span><i class="urgency-mid"></i>Moderate</span><span><i class="urgency-low"></i>Low urgency</span></div>
+          <div id="notice" role="status"></div>
+        </aside>
+      </section>
+      <footer>Research simulation only · No clinical decisions or recommendations</footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

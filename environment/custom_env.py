@@ -93,7 +93,8 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         self._step = 0
         self._patients = [None] * self.config.patient_slots
         self._overflow = []
-        self._ambulances = [{"available": True, "return_in": 0} for _ in range(2)]
+        self._ambulances = [{"available": True, "return_in": 0, "phase": "idle",
+                             "hospital": -1, "route_elapsed": 0, "route_duration": 0} for _ in range(2)]
         self._occupied = np.zeros(3, dtype=np.int32)
         self._reserved = np.zeros(3, dtype=np.int32)
         self._generated = self._completed = self._unresolved = 0
@@ -135,7 +136,10 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
             patient.update(status="transit", hospital=hospital_index, ambulance=ambulance_index,
                            travel=travel, travel_duration=travel)
             self._reserved[hospital_index] += 1
-            self._ambulances[ambulance_index].update(available=False, return_in=2 * travel)
+            self._ambulances[ambulance_index].update(
+                available=False, return_in=2 * travel, phase="outbound", hospital=hospital_index,
+                route_elapsed=0, route_duration=travel,
+            )
             reward += 1.0
             dispatched = True
 
@@ -172,6 +176,43 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         waiting = sum(p is not None and p["status"] == "waiting" for p in self._patients)
         state = f"step={self._step}/{self.config.episode_steps} waiting={waiting} overflow={len(self._overflow)} completed={self._completed}"
         return state if self.render_mode == "ansi" else None
+
+    def snapshot(self) -> dict:
+        """Return a JSON-friendly view of patients, facilities, and transport."""
+        patients = []
+        for slot, patient in enumerate(self._patients):
+            if patient is not None:
+                patients.append({
+                    "id": patient["id"], "slot": slot, "status": patient["status"],
+                    "urgency": patient["urgency"], "wait": patient["wait"],
+                    "requirements": patient["requirements"].astype(int).tolist(),
+                    "hospital": patient["hospital"], "ambulance": patient["ambulance"],
+                    "travel_remaining": patient["travel"],
+                })
+        for index, patient in enumerate(self._overflow):
+            patients.append({
+                "id": patient["id"], "slot": None, "status": "overflow",
+                "urgency": patient["urgency"], "wait": patient["wait"],
+                "requirements": patient["requirements"].astype(int).tolist(),
+                "hospital": -1, "ambulance": -1, "travel_remaining": 0,
+            })
+        hospitals = []
+        for index, capacity in enumerate(self.config.hospital_capacities):
+            hospitals.append({
+                "id": index, "capacity": capacity, "effective_capacity": self._hospital_capacity(index),
+                "occupied": int(self._occupied[index]), "reserved": int(self._reserved[index]),
+                "services": self.HOSPITAL_SERVICES[index].astype(int).tolist(),
+                "travel_steps": self.config.hospital_travel_steps[index],
+            })
+        return {
+            "step": self._step, "episode_steps": self.config.episode_steps,
+            "patients": patients, "hospitals": hospitals,
+            "ambulances": [dict(item, available=self._ambulance_is_available(i))
+                           for i, item in enumerate(self._ambulances)],
+            "metrics": self._episode_metrics(),
+            "generated": self._generated, "completed": self._completed,
+            "unresolved": self._unresolved,
+        }
 
     @staticmethod
     def _decode_action(action: int) -> tuple[int, int, int]:
@@ -297,7 +338,7 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
     def _add_patient(self) -> None:
         urgency = int(self._demand_rng.choice([1, 2, 3], p=[0.5, 0.3, 0.2]))
         needs = self._demand_rng.choice(3, size=int(self._demand_rng.choice([1, 2])), replace=False)
-        patient = {"status": "waiting", "urgency": urgency, "wait": 0,
+        patient = {"id": self._generated, "status": "waiting", "urgency": urgency, "wait": 0,
                    "requirements": np.eye(3, dtype=np.int8)[needs].max(axis=0),
                    "travel": 0, "hospital": -1, "ambulance": -1, "stay": 0}
         self._generated += 1
@@ -317,6 +358,7 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
                 patient["travel"] -= 1
                 if patient["travel"] <= 0:
                     h = patient["hospital"]
+                    ambulance_index = patient["ambulance"]
                     self._reserved[h] -= 1
                     self._occupied[h] += 1
                     patient.update(status="delivered", stay=max(1, int(self._stay_rng.exponential(self.config.mean_stay_steps))))
@@ -325,14 +367,17 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
                     self._patients[i] = None
                     self._hospital_stays.append([h, patient["stay"]])
                     self._metrics["travel_time_sum"] += patient["travel_duration"]
+                    self._ambulances[ambulance_index].update(phase="return", route_elapsed=0)
                     self._last_arrival_reward += 8.0
 
     def _advance_ambulances(self) -> None:
         for ambulance in self._ambulances:
             if not ambulance["available"]:
                 ambulance["return_in"] -= 1
+                ambulance["route_elapsed"] += 1
                 if ambulance["return_in"] <= 0:
-                    ambulance.update(available=True, return_in=0)
+                    ambulance.update(available=True, return_in=0, phase="idle", hospital=-1,
+                                     route_elapsed=0, route_duration=0)
 
     def _advance_stays(self) -> None:
         remaining = []

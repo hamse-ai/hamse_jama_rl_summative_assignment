@@ -75,3 +75,15 @@ def test_hospital_capacity_outage_masks_that_destination():
 
     hospital_two_actions = [action for action in range(1, 25) if env._decode_action(action)[1] == 2]
     assert not any(info["action_mask"][action] for action in hospital_two_actions)
+
+
+def test_snapshot_contains_json_friendly_network_state():
+    env = MaternRouteEnv()
+    env.reset(seed=9)
+    snapshot = env.snapshot()
+
+    assert snapshot["step"] == 0
+    assert len(snapshot["hospitals"]) == 3
+    assert len(snapshot["ambulances"]) == 2
+    assert snapshot["patients"][0]["status"] == "waiting"
+    assert snapshot["patients"][0]["requirements"]

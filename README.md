@@ -67,6 +67,25 @@ uv run python -m training.scenario_evaluation --episodes 20 --seed 7 \
 
 Checkpoint flags are optional; all four baselines are always included, and trained agents are included when their checkpoint is supplied. Detailed episode rows and mean/standard-deviation summaries are written to `outputs/scenario_evaluation/`. Each policy sees identical patient demand for a given scenario seed; travel-time and hospital-stay randomness use separate random streams.
 
+## Interactive visualization
+
+Start the simulation API in one terminal:
+
+```bash
+uv sync --extra viz --extra train
+uv run uvicorn visualization.server:app --reload --port 8000
+```
+
+In another terminal, start the Three.js page:
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Open the local Vite address printed by npm. Select an operating scenario and baseline or trained checkpoint, then start or pause the live simulation. Trained checkpoint choices become available after the matching model files exist under `models/`.
+
 ## Baseline evaluation
 
 Run all four baseline policies on the same episode seeds:
