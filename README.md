@@ -30,7 +30,18 @@ tests/         Environment and training checks
 - Configurable synthetic arrival, travel, and length-of-stay assumptions.
 - Random valid, FIFO, urgency-first, and nearest-compatible baseline policies.
 
-The environment and baselines are implemented. DQN and policy-gradient training modules are scaffolded; the next build step is implementing masked training loops, followed by evaluation and visualization.
+The environment, baselines, baseline evaluator, and masked DQN trainer are implemented. REINFORCE, PPO, and A2C trainers are the next training milestone, followed by scenario evaluation and visualization.
+
+## DQN training
+
+Install the optional training dependencies and start a run:
+
+```bash
+uv sync --extra train
+uv run python -m training.dqn_training --steps 100000 --seed 7
+```
+
+The trainer uses a TorchRL replay buffer and masks invalid actions during exploration, greedy action selection, and next-state value calculation. It saves a checkpoint under `models/dqn/` and episode logs under `logs/` by default. PyTorch is configured with its CPU wheel index for smaller, hardware-independent installs; training runs on CPU unless a CUDA-capable PyTorch build is selected.
 
 ## Baseline evaluation
 
