@@ -32,4 +32,14 @@ tests/         Environment and training checks
 
 The environment and baselines are implemented. DQN and policy-gradient training modules are scaffolded; the next build step is implementing masked training loops, followed by evaluation and visualization.
 
+## Baseline evaluation
+
+Run all four baseline policies on the same episode seeds:
+
+```bash
+uv run python -m training.evaluation --episodes 20 --seed 7
+```
+
+This writes per-episode records and mean/standard-deviation summaries to `outputs/baselines/`. Metrics include reward, referral waiting time, high-urgency waiting time, completion rate, travel time, ambulance and bed utilization, and allocation violations.
+
 Next components are baseline policies, metrics and scenario evaluation, then masked RL agents and the visualization service.

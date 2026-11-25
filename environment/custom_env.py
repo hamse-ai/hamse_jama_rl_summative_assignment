@@ -45,6 +45,14 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
             raise ValueError("The current observation/action layout requires 4 patient slots and 3 hospitals")
         if self.config.ambulance_count != 2:
             raise ValueError("The current action layout requires exactly 2 ambulances")
+        if any(capacity < 1 for capacity in self.config.hospital_capacities):
+            raise ValueError("Hospital capacities must all be positive")
+        if self.config.episode_steps < 1 or self.config.max_wait_steps < 1 or self.config.mean_stay_steps < 1:
+            raise ValueError("Episode, waiting, and stay durations must all be positive")
+        if self.config.overflow_limit < 1:
+            raise ValueError("Overflow limit must be positive")
+        if not 0.0 <= self.config.arrival_probability <= 1.0:
+            raise ValueError("Arrival probability must be between 0 and 1")
         if render_mode not in (None, "ansi"):
             raise ValueError(f"Unsupported render mode: {render_mode}")
         self.render_mode = render_mode
@@ -60,6 +68,7 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         self._completed = 0
         self._unresolved = 0
         self._hospital_stays: list[list[int]] = []
+        self._metrics: dict[str, float] = {}
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         super().reset(seed=seed)
@@ -71,6 +80,19 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         self._reserved = np.zeros(3, dtype=np.int32)
         self._generated = self._completed = self._unresolved = 0
         self._hospital_stays = []
+        self._metrics = {
+            "waiting_time_sum": 0.0,
+            "waiting_referrals": 0.0,
+            "high_urgency_wait_sum": 0.0,
+            "high_urgency_referrals": 0.0,
+            "travel_time_sum": 0.0,
+            "ambulance_busy_steps": 0.0,
+            "occupied_bed_steps": 0.0,
+            "invalid_actions": 0.0,
+            "capacity_violations": 0.0,
+            "compatibility_violations": 0.0,
+            "dropped_referrals": 0.0,
+        }
         # Start with a referral so that the initial observation has meaningful choices.
         self._add_patient()
         obs = self._observation()
@@ -84,12 +106,15 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         dispatched = False
         if not mask[int(action)]:
             reward -= 1.0
+            self._metrics["invalid_actions"] += 1
         elif action != 0:
             patient_index, hospital_index, ambulance_index = self._decode_action(int(action))
             patient = self._patients[patient_index]
             assert patient is not None
+            self._record_wait(patient)
             travel = max(1, int(self.HOSPITAL_TRAVEL_STEPS[hospital_index] * self.np_random.uniform(0.8, 1.2)))
-            patient.update(status="transit", hospital=hospital_index, ambulance=ambulance_index, travel=travel)
+            patient.update(status="transit", hospital=hospital_index, ambulance=ambulance_index,
+                           travel=travel, travel_duration=travel)
             self._reserved[hospital_index] += 1
             self._ambulances[ambulance_index].update(available=False, return_in=2 * travel)
             reward += 1.0
@@ -98,11 +123,12 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         # Advance one 15-minute interval.
         self._step += 1
         self._last_arrival_reward = 0.0
-        reward -= sum(0.05 * p["urgency"] for p in self._patients if p and p["status"] == "waiting")
+        reward -= 0.05 * sum(p["urgency"] for p in self._patients if p and p["status"] == "waiting")
+        reward -= 0.05 * sum(p["urgency"] for p in self._overflow)
+        self._advance_stays()
         self._advance_transfers()
         reward += self._last_arrival_reward
         self._advance_ambulances()
-        self._advance_stays()
         self._promote_overflow()
         if self._step < self.config.episode_steps and self.np_random.random() < self.config.arrival_probability:
             self._add_patient()
@@ -110,10 +136,14 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         terminated = False
         truncated = self._step >= self.config.episode_steps
         if truncated:
-            waiting = sum(p is not None for p in self._patients) + len(self._overflow)
-            self._unresolved += waiting
-            reward -= sum(4.0 * p["urgency"] for p in self._patients if p and p["status"] == "waiting")
-            reward -= 4.0 * sum(p["urgency"] for p in self._overflow)
+            unresolved = [p for p in self._patients if p is not None] + self._overflow
+            for patient in unresolved:
+                if patient["status"] == "waiting":
+                    self._record_wait(patient)
+            self._unresolved += len(unresolved)
+            reward -= 4.0 * sum(p["urgency"] for p in unresolved)
+        self._metrics["ambulance_busy_steps"] += sum(not a["available"] for a in self._ambulances)
+        self._metrics["occupied_bed_steps"] += float(self._occupied.sum())
         obs = self._observation()
         info = self._info()
         info["dispatched"] = dispatched
@@ -142,7 +172,8 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
                 continue
             has_services = np.all(self.HOSPITAL_SERVICES[h_idx] >= patient["requirements"])
             has_capacity = self._occupied[h_idx] + self._reserved[h_idx] < self.config.hospital_capacities[h_idx]
-            arrives_in_horizon = self._step + self.HOSPITAL_TRAVEL_STEPS[h_idx] <= self.config.episode_steps
+            max_travel = int(self.HOSPITAL_TRAVEL_STEPS[h_idx] * 1.2)
+            arrives_in_horizon = self._step + max_travel <= self.config.episode_steps
             mask[action] = int(has_services and has_capacity and arrives_in_horizon)
         return mask
 
@@ -197,6 +228,31 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
             "unresolved_referrals": self._unresolved,
             "occupied_beds": self._occupied.copy(),
             "reserved_beds": self._reserved.copy(),
+            "episode_metrics": self._episode_metrics(),
+        }
+
+    def _record_wait(self, patient: dict) -> None:
+        self._metrics["waiting_time_sum"] += patient["wait"]
+        self._metrics["waiting_referrals"] += 1
+        if patient["urgency"] == 3:
+            self._metrics["high_urgency_wait_sum"] += patient["wait"]
+            self._metrics["high_urgency_referrals"] += 1
+
+    def _episode_metrics(self) -> dict[str, float]:
+        steps = max(self._step, 1)
+        total_capacity = sum(self.config.hospital_capacities)
+        generated = max(self._generated, 1)
+        return {
+            "average_waiting_time_steps": self._metrics["waiting_time_sum"] / max(self._metrics["waiting_referrals"], 1),
+            "high_urgency_waiting_time_steps": self._metrics["high_urgency_wait_sum"] / max(self._metrics["high_urgency_referrals"], 1),
+            "successful_referral_rate": self._completed / generated,
+            "average_travel_time_steps": self._metrics["travel_time_sum"] / max(self._completed, 1),
+            "ambulance_utilization": self._metrics["ambulance_busy_steps"] / (self.config.ambulance_count * steps),
+            "hospital_bed_utilization": self._metrics["occupied_bed_steps"] / (total_capacity * steps),
+            "capacity_violations": self._metrics["capacity_violations"],
+            "compatibility_violations": self._metrics["compatibility_violations"],
+            "invalid_actions": self._metrics["invalid_actions"],
+            "dropped_referrals": self._metrics["dropped_referrals"],
         }
 
     def _add_patient(self) -> None:
@@ -211,6 +267,8 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         except ValueError:
             if len(self._overflow) < self.config.overflow_limit:
                 self._overflow.append(patient)
+            else:
+                self._metrics["dropped_referrals"] += 1
         else:
             self._patients[slot] = patient
 
@@ -227,6 +285,7 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
                     # The active slot represents a patient awaiting transport; delivered patients leave it.
                     self._patients[i] = None
                     self._hospital_stays.append([h, patient["stay"]])
+                    self._metrics["travel_time_sum"] += patient["travel_duration"]
                     self._last_arrival_reward += 8.0
 
     def _advance_ambulances(self) -> None:
