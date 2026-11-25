@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -42,9 +43,28 @@ def train_policy_gradient(config: PGConfig = PGConfig()) -> Path:
 
     try:
         import torch
+        if os.getenv("MATERNROUTE_FORCE_TORCH_FALLBACK") == "1":
+            raise ImportError("PyTorch fallback requested")
         from torchrl.modules import MaskedCategorical
-    except ImportError as exc:
-        raise RuntimeError("Install training dependencies with `uv sync --extra train`.") from exc
+    except ImportError:
+        import torch
+
+        class MaskedCategorical:
+            """PyTorch fallback matching the small MaskedCategorical interface."""
+
+            def __init__(self, *, logits, mask):
+                self.distribution = torch.distributions.Categorical(
+                    logits=logits.masked_fill(~mask.bool(), -torch.inf)
+                )
+
+            def sample(self):
+                return self.distribution.sample()
+
+            def log_prob(self, action):
+                return self.distribution.log_prob(action)
+
+            def entropy(self):
+                return self.distribution.entropy()
 
     random.seed(config.seed)
     np.random.seed(config.seed)

@@ -107,6 +107,25 @@ uv run --extra analysis python -m training.make_demo_video \
 
 The current artifacts are saved locally under `outputs/full_baseline_evaluation/`, `outputs/reports/`, and `outputs/demo/`; generated outputs are git-ignored.
 
+## Kaggle experiments
+
+The Kaggle CLI is authenticated from the local user token file at `~/.kaggle/access_token` (mode `600`). Never commit or upload that credential. Refresh the private experiment kernel bundle and submit it to the configured T4 accelerator with:
+
+```bash
+python kaggle/prepare_kernel.py
+kaggle kernels push -p kaggle/experiments --timeout 14400 --accelerator NvidiaTeslaT4
+```
+
+The private kernel runs ten configurations per algorithm, validates each, selects the best configuration per algorithm, evaluates those checkpoints across scenarios, and creates a report. Check progress and download results with:
+
+```bash
+kaggle kernels status hamzajama1/maternroute-rl-hyperparameter-experiments
+kaggle kernels logs hamzajama1/maternroute-rl-hyperparameter-experiments
+kaggle kernels output hamzajama1/maternroute-rl-hyperparameter-experiments -p outputs/kaggle
+```
+
+The kernel includes a bundled source fallback for Kaggle sessions where internet access is unavailable and TorchRL cannot be installed; local development still uses TorchRL when installed.
+
 ## Baseline evaluation
 
 Run all four baseline policies on the same episode seeds:

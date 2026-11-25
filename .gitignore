@@ -6,3 +6,5 @@ checkpoints/
 outputs/
 web/node_modules/
 web/dist/
+kaggle/experiments/environment/
+kaggle/experiments/training/

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -36,10 +37,14 @@ def train_dqn(config: DQNConfig = DQNConfig()) -> Path:
     """Train a masked DQN and save a loadable checkpoint and episode log."""
     try:
         import torch
+        if os.getenv("MATERNROUTE_FORCE_TORCH_FALLBACK") == "1":
+            raise ImportError("PyTorch fallback requested")
         from tensordict import TensorDict
         from torchrl.data import LazyTensorStorage, ReplayBuffer
-    except ImportError as exc:
-        raise RuntimeError("Install training dependencies with `uv sync --extra train`.") from exc
+        torchrl_available = True
+    except ImportError:
+        import torch
+        torchrl_available = False
 
     if min(config.total_steps, config.replay_capacity, config.batch_size, config.target_update_frequency) < 1:
         raise ValueError("Step, capacity, batch, and target-update settings must be positive")
@@ -73,10 +78,16 @@ def train_dqn(config: DQNConfig = DQNConfig()) -> Path:
     target.load_state_dict(online.state_dict())
     target.eval()
     optimizer = torch.optim.Adam(online.parameters(), lr=config.learning_rate)
-    replay = ReplayBuffer(
-        storage=LazyTensorStorage(max_size=config.replay_capacity),
-        batch_size=config.batch_size,
-    )
+    if torchrl_available:
+        replay = ReplayBuffer(
+            storage=LazyTensorStorage(max_size=config.replay_capacity),
+            batch_size=config.batch_size,
+        )
+        fallback_replay = None
+    else:
+        # Keep Kaggle runs working in offline kernels without TorchRL wheels.
+        replay = None
+        fallback_replay: list[dict[str, torch.Tensor]] = []
 
     obs, info = env.reset(seed=config.seed)
     episode_reward = 0.0
@@ -100,24 +111,35 @@ def train_dqn(config: DQNConfig = DQNConfig()) -> Path:
 
         next_obs, reward, terminated, truncated, next_info = env.step(action)
         done = terminated or truncated
-        transition = TensorDict(
-            {
-                "obs": torch.as_tensor(obs, dtype=torch.float32),
-                "mask": torch.as_tensor(info["action_mask"], dtype=torch.bool),
-                "action": torch.tensor(action, dtype=torch.int64),
-                "reward": torch.tensor(reward, dtype=torch.float32),
-                "next_obs": torch.as_tensor(next_obs, dtype=torch.float32),
-                "next_mask": torch.as_tensor(next_info["action_mask"], dtype=torch.bool),
-                "done": torch.tensor(done, dtype=torch.float32),
-            },
-            batch_size=[],
-        )
-        replay.add(transition)
+        transition_fields = {
+            "obs": torch.as_tensor(obs, dtype=torch.float32),
+            "mask": torch.as_tensor(info["action_mask"], dtype=torch.bool),
+            "action": torch.tensor(action, dtype=torch.int64),
+            "reward": torch.tensor(reward, dtype=torch.float32),
+            "next_obs": torch.as_tensor(next_obs, dtype=torch.float32),
+            "next_mask": torch.as_tensor(next_info["action_mask"], dtype=torch.bool),
+            "done": torch.tensor(done, dtype=torch.float32),
+        }
+        if torchrl_available:
+            replay.add(TensorDict(transition_fields, batch_size=[]))
+            replay_size = len(replay)
+        else:
+            fallback_replay.append(transition_fields)
+            if len(fallback_replay) > config.replay_capacity:
+                fallback_replay.pop(0)
+            replay_size = len(fallback_replay)
         obs, info = next_obs, next_info
         episode_reward += reward
 
-        if len(replay) >= max(config.learning_starts, config.batch_size) and step % config.train_frequency == 0:
-            batch = replay.sample().to(device)
+        if replay_size >= max(config.learning_starts, config.batch_size) and step % config.train_frequency == 0:
+            if torchrl_available:
+                batch = replay.sample().to(device)
+            else:
+                sampled = rng.choice(replay_size, size=config.batch_size, replace=False)
+                batch = {
+                    key: torch.stack([fallback_replay[int(i)][key] for i in sampled]).to(device)
+                    for key in transition_fields
+                }
             q_values = online(batch["obs"]).gather(1, batch["action"].unsqueeze(1)).squeeze(1)
             with torch.no_grad():
                 next_q_values = target(batch["next_obs"])
