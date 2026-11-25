@@ -1,0 +1,257 @@
+"""Gymnasium environment for synthetic maternal referral coordination."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import gymnasium as gym
+import numpy as np
+from gymnasium import spaces
+
+
+@dataclass(frozen=True)
+class EnvironmentConfig:
+    timestep_minutes: int = 15
+    episode_steps: int = 96
+    patient_slots: int = 4
+    hospital_capacities: tuple[int, int, int] = (3, 4, 5)
+    ambulance_count: int = 2
+    arrival_probability: float = 0.22
+    overflow_limit: int = 32
+    max_wait_steps: int = 96
+    mean_stay_steps: int = 20
+
+
+class MaternRouteEnv(gym.Env[np.ndarray, int]):
+    """A logistics-only referral environment with a fixed, masked action space.
+
+    Observation layout: 48 patient values, 21 hospital values, 4 ambulance
+    values, and 7 global values. ``info['action_mask']`` is a 25-element bool
+    array; action zero means wait.
+    """
+
+    metadata = {"render_modes": ["ansi"], "render_fps": 4}
+
+    # Requirement bits correspond to surgery, transfusion, and critical care.
+    HOSPITAL_SERVICES = np.asarray(
+        [[1, 1, 0], [1, 0, 1], [1, 1, 1]], dtype=np.int8
+    )
+    HOSPITAL_TRAVEL_STEPS = np.asarray([4, 6, 8], dtype=np.int32)
+
+    def __init__(self, config: EnvironmentConfig | None = None, render_mode: str | None = None):
+        super().__init__()
+        self.config = config or EnvironmentConfig()
+        if self.config.patient_slots != 4 or len(self.config.hospital_capacities) != 3:
+            raise ValueError("The current observation/action layout requires 4 patient slots and 3 hospitals")
+        if self.config.ambulance_count != 2:
+            raise ValueError("The current action layout requires exactly 2 ambulances")
+        if render_mode not in (None, "ansi"):
+            raise ValueError(f"Unsupported render mode: {render_mode}")
+        self.render_mode = render_mode
+        self.observation_space = spaces.Box(0.0, 1.0, shape=(80,), dtype=np.float32)
+        self.action_space = spaces.Discrete(25)
+        self._step = 0
+        self._patients: list[dict | None] = [None] * 4
+        self._overflow: list[dict] = []
+        self._ambulances: list[dict] = []
+        self._occupied = np.zeros(3, dtype=np.int32)
+        self._reserved = np.zeros(3, dtype=np.int32)
+        self._generated = 0
+        self._completed = 0
+        self._unresolved = 0
+        self._hospital_stays: list[list[int]] = []
+
+    def reset(self, *, seed: int | None = None, options: dict | None = None):
+        super().reset(seed=seed)
+        self._step = 0
+        self._patients = [None] * self.config.patient_slots
+        self._overflow = []
+        self._ambulances = [{"available": True, "return_in": 0} for _ in range(2)]
+        self._occupied = np.zeros(3, dtype=np.int32)
+        self._reserved = np.zeros(3, dtype=np.int32)
+        self._generated = self._completed = self._unresolved = 0
+        self._hospital_stays = []
+        # Start with a referral so that the initial observation has meaningful choices.
+        self._add_patient()
+        obs = self._observation()
+        return obs, self._info()
+
+    def step(self, action: int):
+        if not self.action_space.contains(action):
+            raise ValueError(f"Action must be an integer in [0, 24], got {action!r}")
+        mask = self._action_mask()
+        reward = 0.0
+        dispatched = False
+        if not mask[int(action)]:
+            reward -= 1.0
+        elif action != 0:
+            patient_index, hospital_index, ambulance_index = self._decode_action(int(action))
+            patient = self._patients[patient_index]
+            assert patient is not None
+            travel = max(1, int(self.HOSPITAL_TRAVEL_STEPS[hospital_index] * self.np_random.uniform(0.8, 1.2)))
+            patient.update(status="transit", hospital=hospital_index, ambulance=ambulance_index, travel=travel)
+            self._reserved[hospital_index] += 1
+            self._ambulances[ambulance_index].update(available=False, return_in=2 * travel)
+            reward += 1.0
+            dispatched = True
+
+        # Advance one 15-minute interval.
+        self._step += 1
+        self._last_arrival_reward = 0.0
+        reward -= sum(0.05 * p["urgency"] for p in self._patients if p and p["status"] == "waiting")
+        self._advance_transfers()
+        reward += self._last_arrival_reward
+        self._advance_ambulances()
+        self._advance_stays()
+        self._promote_overflow()
+        if self._step < self.config.episode_steps and self.np_random.random() < self.config.arrival_probability:
+            self._add_patient()
+
+        terminated = False
+        truncated = self._step >= self.config.episode_steps
+        if truncated:
+            waiting = sum(p is not None for p in self._patients) + len(self._overflow)
+            self._unresolved += waiting
+            reward -= sum(4.0 * p["urgency"] for p in self._patients if p and p["status"] == "waiting")
+            reward -= 4.0 * sum(p["urgency"] for p in self._overflow)
+        obs = self._observation()
+        info = self._info()
+        info["dispatched"] = dispatched
+        return obs, float(reward), terminated, truncated, info
+
+    def render(self):
+        waiting = sum(p is not None and p["status"] == "waiting" for p in self._patients)
+        state = f"step={self._step}/{self.config.episode_steps} waiting={waiting} overflow={len(self._overflow)} completed={self._completed}"
+        return state if self.render_mode == "ansi" else None
+
+    @staticmethod
+    def _decode_action(action: int) -> tuple[int, int, int]:
+        index = action - 1
+        patient = index // 6
+        hospital = (index % 6) // 2
+        ambulance = index % 2
+        return patient, hospital, ambulance
+
+    def _action_mask(self) -> np.ndarray:
+        mask = np.zeros(25, dtype=np.int8)
+        mask[0] = 1
+        for action in range(1, 25):
+            p_idx, h_idx, a_idx = self._decode_action(action)
+            patient = self._patients[p_idx]
+            if patient is None or patient["status"] != "waiting" or not self._ambulances[a_idx]["available"]:
+                continue
+            has_services = np.all(self.HOSPITAL_SERVICES[h_idx] >= patient["requirements"])
+            has_capacity = self._occupied[h_idx] + self._reserved[h_idx] < self.config.hospital_capacities[h_idx]
+            arrives_in_horizon = self._step + self.HOSPITAL_TRAVEL_STEPS[h_idx] <= self.config.episode_steps
+            mask[action] = int(has_services and has_capacity and arrives_in_horizon)
+        return mask
+
+    def _observation(self) -> np.ndarray:
+        values: list[float] = []
+        urgency_scale = 3.0
+        for patient in self._patients:
+            if patient is None:
+                values.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+                continue
+            status = patient["status"]
+            values.extend([
+                0,
+                float(status == "waiting"),
+                float(status == "transit"),
+                patient["urgency"] / urgency_scale,
+                min(patient["wait"] / self.config.max_wait_steps, 1),
+                *patient["requirements"].astype(float).tolist(),
+                min(patient["travel"] / self.config.episode_steps, 1),
+                *[float(patient["hospital"] == i) for i in range(3)],
+            ])
+        for i in range(3):
+            cap = self.config.hospital_capacities[i]
+            values.extend([
+                max(0, cap - self._occupied[i] - self._reserved[i]) / cap,
+                self._occupied[i] / cap,
+                self._reserved[i] / cap,
+                *self.HOSPITAL_SERVICES[i].astype(float).tolist(),
+                self.HOSPITAL_TRAVEL_STEPS[i] / self.config.episode_steps,
+            ])
+        for ambulance in self._ambulances:
+            values.extend([float(ambulance["available"]), min(ambulance["return_in"] / self.config.episode_steps, 1)])
+        waiting = [p for p in self._patients if p and p["status"] == "waiting"]
+        values.extend([
+            max(0, self.config.episode_steps - self._step) / self.config.episode_steps,
+            len(waiting) / self.config.patient_slots,
+            min(len(self._overflow) / self.config.overflow_limit, 1),
+            min(max((p["wait"] for p in self._overflow), default=0) / self.config.max_wait_steps, 1),
+            max((p["urgency"] for p in self._overflow), default=0) / urgency_scale,
+            min(self._generated / (self.config.episode_steps + self.config.overflow_limit), 1),
+            min(self._completed / (self.config.episode_steps + self.config.overflow_limit), 1),
+        ])
+        return np.asarray(values, dtype=np.float32)
+
+    def _info(self) -> dict:
+        return {
+            "action_mask": self._action_mask(),
+            "step": self._step,
+            "waiting_patients": sum(p is not None and p["status"] == "waiting" for p in self._patients),
+            "overflow_size": len(self._overflow),
+            "completed_referrals": self._completed,
+            "unresolved_referrals": self._unresolved,
+            "occupied_beds": self._occupied.copy(),
+            "reserved_beds": self._reserved.copy(),
+        }
+
+    def _add_patient(self) -> None:
+        urgency = int(self.np_random.choice([1, 2, 3], p=[0.5, 0.3, 0.2]))
+        needs = self.np_random.choice(3, size=int(self.np_random.choice([1, 2])), replace=False)
+        patient = {"status": "waiting", "urgency": urgency, "wait": 0,
+                   "requirements": np.eye(3, dtype=np.int8)[needs].max(axis=0),
+                   "travel": 0, "hospital": -1, "ambulance": -1, "stay": 0}
+        self._generated += 1
+        try:
+            slot = self._patients.index(None)
+        except ValueError:
+            if len(self._overflow) < self.config.overflow_limit:
+                self._overflow.append(patient)
+        else:
+            self._patients[slot] = patient
+
+    def _advance_transfers(self) -> None:
+        for i, patient in enumerate(self._patients):
+            if patient and patient["status"] == "transit":
+                patient["travel"] -= 1
+                if patient["travel"] <= 0:
+                    h = patient["hospital"]
+                    self._reserved[h] -= 1
+                    self._occupied[h] += 1
+                    patient.update(status="delivered", stay=max(1, int(self.np_random.exponential(self.config.mean_stay_steps))))
+                    self._completed += 1
+                    # The active slot represents a patient awaiting transport; delivered patients leave it.
+                    self._patients[i] = None
+                    self._hospital_stays.append([h, patient["stay"]])
+                    self._last_arrival_reward += 8.0
+
+    def _advance_ambulances(self) -> None:
+        for ambulance in self._ambulances:
+            if not ambulance["available"]:
+                ambulance["return_in"] -= 1
+                if ambulance["return_in"] <= 0:
+                    ambulance.update(available=True, return_in=0)
+
+    def _advance_stays(self) -> None:
+        remaining = []
+        for hospital, steps in self._hospital_stays:
+            steps -= 1
+            if steps <= 0:
+                self._occupied[hospital] -= 1
+            else:
+                remaining.append([hospital, steps])
+        self._hospital_stays = remaining
+
+    def _promote_overflow(self) -> None:
+        for slot in range(4):
+            if self._patients[slot] is None and self._overflow:
+                self._patients[slot] = self._overflow.pop(0)
+        for patient in self._patients:
+            if patient and patient["status"] == "waiting":
+                patient["wait"] += 1
+        for patient in self._overflow:
+            patient["wait"] += 1
