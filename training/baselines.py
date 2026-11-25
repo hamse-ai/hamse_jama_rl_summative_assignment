@@ -23,12 +23,18 @@ def _valid_allocations(action_mask: np.ndarray) -> list[tuple[int, int, int, int
     return allocations
 
 
-def fifo_action(action_mask: np.ndarray) -> int:
+def _travel_time(observation: np.ndarray | None, hospital: int) -> float:
+    if observation is None:
+        return float(MaternRouteEnv.HOSPITAL_TRAVEL_STEPS[hospital])
+    return float(observation[48 + hospital * 7 + 6])
+
+
+def fifo_action(action_mask: np.ndarray, observation: np.ndarray | None = None) -> int:
     """Dispatch the lowest-index waiting slot using the nearest valid hospital."""
     allocations = _valid_allocations(action_mask)
     if not allocations:
         return 0
-    allocations.sort(key=lambda item: (item[1], MaternRouteEnv.HOSPITAL_TRAVEL_STEPS[item[2]], item[3]))
+    allocations.sort(key=lambda item: (item[1], _travel_time(observation, item[2]), item[3]))
     return allocations[0][0]
 
 
@@ -44,7 +50,7 @@ def urgency_first_action(action_mask: np.ndarray, observation: np.ndarray) -> in
         return (
             -float(observation[base + 3]),
             -float(observation[base + 4]),
-            int(MaternRouteEnv.HOSPITAL_TRAVEL_STEPS[hospital]),
+            _travel_time(observation, hospital),
             patient,
             ambulance,
         )
@@ -52,12 +58,12 @@ def urgency_first_action(action_mask: np.ndarray, observation: np.ndarray) -> in
     return min(allocations, key=key)[0]
 
 
-def nearest_compatible_action(action_mask: np.ndarray) -> int:
+def nearest_compatible_action(action_mask: np.ndarray, observation: np.ndarray | None = None) -> int:
     """Choose the shortest-travel valid allocation, then the oldest slot."""
     allocations = _valid_allocations(action_mask)
     if not allocations:
         return 0
     return min(
         allocations,
-        key=lambda item: (MaternRouteEnv.HOSPITAL_TRAVEL_STEPS[item[2]], item[1], item[3]),
+        key=lambda item: (_travel_time(observation, item[2]), item[1], item[3]),
     )[0]

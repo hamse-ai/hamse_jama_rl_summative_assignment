@@ -10,6 +10,7 @@ from typing import Callable
 import numpy as np
 
 from environment.custom_env import MaternRouteEnv
+from environment.custom_env import EnvironmentConfig
 from training.baselines import (
     fifo_action,
     nearest_compatible_action,
@@ -25,7 +26,7 @@ def _random(obs: np.ndarray, mask: np.ndarray, rng: np.random.Generator) -> int:
 
 
 def _fifo(obs: np.ndarray, mask: np.ndarray, rng: np.random.Generator) -> int:
-    return fifo_action(mask)
+    return fifo_action(mask, obs)
 
 
 def _urgency(obs: np.ndarray, mask: np.ndarray, rng: np.random.Generator) -> int:
@@ -33,7 +34,7 @@ def _urgency(obs: np.ndarray, mask: np.ndarray, rng: np.random.Generator) -> int
 
 
 def _nearest(obs: np.ndarray, mask: np.ndarray, rng: np.random.Generator) -> int:
-    return nearest_compatible_action(mask)
+    return nearest_compatible_action(mask, obs)
 
 
 POLICIES: dict[str, Policy] = {
@@ -44,8 +45,12 @@ POLICIES: dict[str, Policy] = {
 }
 
 
-def _run_episode(policy: Policy, seed: int) -> dict[str, float | int]:
-    env = MaternRouteEnv()
+def _run_episode(
+    policy: Policy,
+    seed: int,
+    config: EnvironmentConfig | None = None,
+) -> dict[str, float | int]:
+    env = MaternRouteEnv(config)
     obs, info = env.reset(seed=seed)
     rng = np.random.default_rng(seed + 1_000_003)
     episode_reward = 0.0

@@ -20,6 +20,9 @@ class EnvironmentConfig:
     overflow_limit: int = 32
     max_wait_steps: int = 96
     mean_stay_steps: int = 20
+    hospital_travel_steps: tuple[int, int, int] = (4, 6, 8)
+    ambulance_outage: tuple[int, int, int] | None = None  # ambulance index, start step, end step
+    hospital_capacity_outage: tuple[int, int, int, int] | None = None  # hospital, reduction, start, end
 
 
 class MaternRouteEnv(gym.Env[np.ndarray, int]):
@@ -53,6 +56,16 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
             raise ValueError("Overflow limit must be positive")
         if not 0.0 <= self.config.arrival_probability <= 1.0:
             raise ValueError("Arrival probability must be between 0 and 1")
+        if len(self.config.hospital_travel_steps) != 3 or any(t < 1 for t in self.config.hospital_travel_steps):
+            raise ValueError("Exactly 3 positive hospital travel times are required")
+        if self.config.ambulance_outage is not None:
+            ambulance, start, end = self.config.ambulance_outage
+            if ambulance not in range(2) or start < 0 or end <= start:
+                raise ValueError("Ambulance outage must be (valid index, non-negative start, end > start)")
+        if self.config.hospital_capacity_outage is not None:
+            hospital, reduction, start, end = self.config.hospital_capacity_outage
+            if hospital not in range(3) or reduction < 1 or start < 0 or end <= start:
+                raise ValueError("Hospital capacity outage values are invalid")
         if render_mode not in (None, "ansi"):
             raise ValueError(f"Unsupported render mode: {render_mode}")
         self.render_mode = render_mode
@@ -72,6 +85,11 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         super().reset(seed=seed)
+        seed_sequence = np.random.SeedSequence(seed)
+        demand_seed, travel_seed, stay_seed = seed_sequence.spawn(3)
+        self._demand_rng = np.random.default_rng(demand_seed)
+        self._travel_rng = np.random.default_rng(travel_seed)
+        self._stay_rng = np.random.default_rng(stay_seed)
         self._step = 0
         self._patients = [None] * self.config.patient_slots
         self._overflow = []
@@ -112,7 +130,8 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
             patient = self._patients[patient_index]
             assert patient is not None
             self._record_wait(patient)
-            travel = max(1, int(self.HOSPITAL_TRAVEL_STEPS[hospital_index] * self.np_random.uniform(0.8, 1.2)))
+            base_travel = self.config.hospital_travel_steps[hospital_index]
+            travel = max(1, int(base_travel * self._travel_rng.uniform(0.8, 1.2)))
             patient.update(status="transit", hospital=hospital_index, ambulance=ambulance_index,
                            travel=travel, travel_duration=travel)
             self._reserved[hospital_index] += 1
@@ -130,7 +149,7 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         reward += self._last_arrival_reward
         self._advance_ambulances()
         self._promote_overflow()
-        if self._step < self.config.episode_steps and self.np_random.random() < self.config.arrival_probability:
+        if self._step < self.config.episode_steps and self._demand_rng.random() < self.config.arrival_probability:
             self._add_patient()
 
         terminated = False
@@ -168,14 +187,33 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         for action in range(1, 25):
             p_idx, h_idx, a_idx = self._decode_action(action)
             patient = self._patients[p_idx]
-            if patient is None or patient["status"] != "waiting" or not self._ambulances[a_idx]["available"]:
+            if patient is None or patient["status"] != "waiting" or not self._ambulance_is_available(a_idx):
                 continue
             has_services = np.all(self.HOSPITAL_SERVICES[h_idx] >= patient["requirements"])
-            has_capacity = self._occupied[h_idx] + self._reserved[h_idx] < self.config.hospital_capacities[h_idx]
-            max_travel = int(self.HOSPITAL_TRAVEL_STEPS[h_idx] * 1.2)
+            has_capacity = self._occupied[h_idx] + self._reserved[h_idx] < self._hospital_capacity(h_idx)
+            max_travel = int(self.config.hospital_travel_steps[h_idx] * 1.2)
             arrives_in_horizon = self._step + max_travel <= self.config.episode_steps
             mask[action] = int(has_services and has_capacity and arrives_in_horizon)
         return mask
+
+    def _ambulance_is_available(self, ambulance_index: int) -> bool:
+        if not self._ambulances[ambulance_index]["available"]:
+            return False
+        outage = self.config.ambulance_outage
+        if outage is not None:
+            index, start, end = outage
+            if ambulance_index == index and start <= self._step < end:
+                return False
+        return True
+
+    def _hospital_capacity(self, hospital_index: int) -> int:
+        capacity = self.config.hospital_capacities[hospital_index]
+        outage = self.config.hospital_capacity_outage
+        if outage is not None:
+            index, reduction, start, end = outage
+            if hospital_index == index and start <= self._step < end:
+                capacity = max(0, capacity - reduction)
+        return capacity
 
     def _observation(self) -> np.ndarray:
         values: list[float] = []
@@ -197,15 +235,16 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
             ])
         for i in range(3):
             cap = self.config.hospital_capacities[i]
+            available_capacity = self._hospital_capacity(i)
             values.extend([
-                max(0, cap - self._occupied[i] - self._reserved[i]) / cap,
+                max(0, available_capacity - self._occupied[i] - self._reserved[i]) / cap,
                 self._occupied[i] / cap,
                 self._reserved[i] / cap,
                 *self.HOSPITAL_SERVICES[i].astype(float).tolist(),
-                self.HOSPITAL_TRAVEL_STEPS[i] / self.config.episode_steps,
+                self.config.hospital_travel_steps[i] / self.config.episode_steps,
             ])
-        for ambulance in self._ambulances:
-            values.extend([float(ambulance["available"]), min(ambulance["return_in"] / self.config.episode_steps, 1)])
+        for i, ambulance in enumerate(self._ambulances):
+            values.extend([float(self._ambulance_is_available(i)), min(ambulance["return_in"] / self.config.episode_steps, 1)])
         waiting = [p for p in self._patients if p and p["status"] == "waiting"]
         values.extend([
             max(0, self.config.episode_steps - self._step) / self.config.episode_steps,
@@ -256,8 +295,8 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         }
 
     def _add_patient(self) -> None:
-        urgency = int(self.np_random.choice([1, 2, 3], p=[0.5, 0.3, 0.2]))
-        needs = self.np_random.choice(3, size=int(self.np_random.choice([1, 2])), replace=False)
+        urgency = int(self._demand_rng.choice([1, 2, 3], p=[0.5, 0.3, 0.2]))
+        needs = self._demand_rng.choice(3, size=int(self._demand_rng.choice([1, 2])), replace=False)
         patient = {"status": "waiting", "urgency": urgency, "wait": 0,
                    "requirements": np.eye(3, dtype=np.int8)[needs].max(axis=0),
                    "travel": 0, "hospital": -1, "ambulance": -1, "stay": 0}
@@ -280,7 +319,7 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
                     h = patient["hospital"]
                     self._reserved[h] -= 1
                     self._occupied[h] += 1
-                    patient.update(status="delivered", stay=max(1, int(self.np_random.exponential(self.config.mean_stay_steps))))
+                    patient.update(status="delivered", stay=max(1, int(self._stay_rng.exponential(self.config.mean_stay_steps))))
                     self._completed += 1
                     # The active slot represents a patient awaiting transport; delivered patients leave it.
                     self._patients[i] = None

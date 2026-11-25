@@ -58,3 +58,20 @@ def test_invalid_configuration_is_rejected():
         pass
     else:
         raise AssertionError("out-of-range arrival probability should be rejected")
+
+
+def test_scheduled_ambulance_outage_is_reflected_in_action_mask():
+    env = MaternRouteEnv(EnvironmentConfig(ambulance_outage=(0, 0, 5)))
+    _, info = env.reset(seed=19)
+
+    allocations = [int(action) for action in np.flatnonzero(info["action_mask"]) if action]
+    assert allocations
+    assert all(env._decode_action(action)[2] == 1 for action in allocations)
+
+
+def test_hospital_capacity_outage_masks_that_destination():
+    env = MaternRouteEnv(EnvironmentConfig(hospital_capacity_outage=(2, 5, 0, 10)))
+    _, info = env.reset(seed=19)
+
+    hospital_two_actions = [action for action in range(1, 25) if env._decode_action(action)[1] == 2]
+    assert not any(info["action_mask"][action] for action in hospital_two_actions)

@@ -55,6 +55,18 @@ uv run python -m training.pg_training a2c --steps 100000
 
 These runs save algorithm checkpoints under `models/pg/` and rollout logs under `logs/`. PPO uses clipped probability ratios over multiple update epochs; A2C uses a learned value baseline and generalized advantage estimates.
 
+## Scenario evaluation
+
+Evaluate baselines and any trained checkpoints across normal operations, patient surge, resource shortage, and transportation disruption:
+
+```bash
+uv run python -m training.scenario_evaluation --episodes 20 --seed 7 \
+  --dqn models/dqn/best.pt --reinforce models/pg/reinforce.pt \
+  --ppo models/pg/ppo.pt --a2c models/pg/a2c.pt
+```
+
+Checkpoint flags are optional; all four baselines are always included, and trained agents are included when their checkpoint is supplied. Detailed episode rows and mean/standard-deviation summaries are written to `outputs/scenario_evaluation/`. Each policy sees identical patient demand for a given scenario seed; travel-time and hospital-stay randomness use separate random streams.
+
 ## Baseline evaluation
 
 Run all four baseline policies on the same episode seeds:
