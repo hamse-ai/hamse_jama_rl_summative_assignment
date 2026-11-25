@@ -86,6 +86,27 @@ npm run dev
 
 Open the local Vite address printed by npm. Select an operating scenario and baseline or trained checkpoint, then start or pause the live simulation. Trained checkpoint choices become available after the matching model files exist under `models/`.
 
+## Research outputs
+
+Run a 20-episode baseline comparison across all scenarios and create the plots and seven-page PDF report:
+
+```bash
+uv run python -m training.scenario_evaluation --episodes 20 --seed 2026 \
+  --output-dir outputs/full_baseline_evaluation
+uv run --extra analysis python -m training.reporting \
+  --summary outputs/full_baseline_evaluation/scenario_summary.csv \
+  --output-dir outputs/reports
+```
+
+The report generator includes all policies found in its input summary, so trained-agent comparisons can be added after full training. The current committed workflow run is baseline-only because the available RL checkpoints are smoke runs. A short MP4 demo can be generated with:
+
+```bash
+uv run --extra analysis python -m training.make_demo_video \
+  --scenario normal --policy nearest_compatible
+```
+
+The current artifacts are saved locally under `outputs/full_baseline_evaluation/`, `outputs/reports/`, and `outputs/demo/`; generated outputs are git-ignored.
+
 ## Baseline evaluation
 
 Run all four baseline policies on the same episode seeds:
