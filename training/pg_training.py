@@ -115,6 +115,7 @@ def train_policy_gradient(config: PGConfig = PGConfig()) -> Path:
         dones: list[float] = []
         old_log_probs: list[float] = []
         values: list[float] = []
+        behavior_entropies: list[float] = []
         done = False
 
         while global_step < config.total_steps and not done:
@@ -124,6 +125,7 @@ def train_policy_gradient(config: PGConfig = PGConfig()) -> Path:
                 distribution = model.distribution(obs_tensor, mask_tensor)
                 action_tensor = distribution.sample()
                 log_prob = distribution.log_prob(action_tensor)
+                entropy = distribution.entropy()
                 value = model.value(obs_tensor)
             action = int(action_tensor.item())
             next_obs, reward, terminated, truncated, next_info = env.step(action)
@@ -134,6 +136,7 @@ def train_policy_gradient(config: PGConfig = PGConfig()) -> Path:
             rewards.append(float(reward))
             dones.append(float(done))
             old_log_probs.append(float(log_prob.item()))
+            behavior_entropies.append(float(entropy.item()))
             values.append(float(value.item()))
             rollout_reward += reward
             global_step += 1
@@ -204,6 +207,7 @@ def train_policy_gradient(config: PGConfig = PGConfig()) -> Path:
             "algorithm": config.algorithm,
             "rollout_reward": rollout_reward,
             "mean_loss": float(np.mean(rollout_losses)),
+            "mean_policy_entropy": float(np.mean(behavior_entropies)),
             "rollout_length": len(rewards),
         })
         rollout_reward = 0.0

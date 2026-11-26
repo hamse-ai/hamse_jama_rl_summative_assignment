@@ -148,6 +148,7 @@ class MaternRouteEnv(gym.Env[np.ndarray, int]):
         self._last_arrival_reward = 0.0
         reward -= 0.05 * sum(p["urgency"] for p in self._patients if p and p["status"] == "waiting")
         reward -= 0.05 * sum(p["urgency"] for p in self._overflow)
+        reward -= 0.02 * sum(p is not None and p["status"] == "transit" for p in self._patients)
         self._advance_stays()
         self._advance_transfers()
         reward += self._last_arrival_reward

@@ -61,8 +61,12 @@ def create_report(
         figures[metric] = figure
         figure.savefig(output / f"{metric}.png", dpi=180)
 
+    experiment_dir = source.parent.parent
+    best_configs = _read_rows(experiment_dir / "hyperparameter_results.csv")
+    training_figures = _training_figures(best_configs, experiment_dir, output) if best_configs else {}
+
     report_path = output / "maternroute_evaluation_report.pdf"
-    with PdfPages(report_path, metadata={"Title": "MaternRoute Baseline Evaluation", "Author": "MaternRoute research project"}) as pdf:
+    with PdfPages(report_path, metadata={"Title": "MaternRoute Evaluation and Training Analysis", "Author": "MaternRoute research project"}) as pdf:
         _page(pdf, "MaternRoute\nEmergency Maternal Referral Allocation",
               f"Baseline evaluation report\n\n{episodes} episodes per policy and scenario · Seeds from the configured evaluation run\n\n"
               "This report summarizes synthetic operational simulations. It does not estimate maternal mortality or clinical outcomes.")
@@ -80,13 +84,101 @@ def create_report(
               figure=figures["average_waiting_time_steps"])
         table_text = _reward_table(rows, scenarios, policies)
         _page(pdf, "Reward summary", table_text)
-        _page(pdf, "Interpretation and limitations",
-              "The heuristic baselines provide operational reference points for later RL comparisons. This report contains only the policies present in the supplied evaluation summary. No learned-agent conclusions should be drawn unless trained checkpoints were evaluated on the same scenarios and seeds.\n\n"
-              "All arrivals, travel times, service capabilities, capacities, and lengths of stay are synthetic assumptions. The model is not clinically validated and results must not be generalized to real facilities. Reward values do not represent patient outcomes or mortality reduction. Further work should include full hyperparameter experiments, multiple independent evaluation seeds, uncertainty analysis, and domain validation before any real-world interpretation.")
+        if training_figures:
+            _page(pdf, "Hyperparameter validation", "All forty configurations are shown using mean episodic reward from the validation episodes. Configurations are compared within the same environment and training-step budget. The selected model is not an independent test result.", figure=training_figures["hyperparameter_validation"])
+            _page(pdf, "Training curves and DQN objective", "Episode or rollout rewards and training losses for each algorithm's top validation configuration. These curves describe this run and are not a guarantee of convergence.", figure=training_figures["training_curves"])
+            _page(pdf, "Policy-gradient entropy", "Entropy is the mean categorical policy entropy observed during each training rollout. Higher entropy indicates a broader action distribution; it should be read alongside reward and loss, not as a performance metric by itself.", figure=training_figures["policy_entropy"])
+        interpretation = _interpret_results(rows, policies)
+        _page(pdf, "Discussion and limitations", interpretation)
 
     _write_markdown(output / "maternroute_evaluation_report.md", rows, scenarios, policies, episodes, source)
     plt.close("all")
     return report_path
+
+
+def _read_rows(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    with path.open(newline="", encoding="utf-8") as file:
+        return list(csv.DictReader(file))
+
+
+def _training_figures(results: list[dict], experiment_dir: Path, output: Path) -> dict:
+    best = {}
+    for algorithm in ("dqn", "reinforce", "ppo", "a2c"):
+        candidates = [row for row in results if row["algorithm"] == algorithm]
+        if candidates:
+            best[algorithm] = max(candidates, key=lambda row: float(row["mean_reward"]))
+
+    validation, ax = plt.subplots(figsize=(10, 5.5), constrained_layout=True)
+    colors = {"dqn": "#3366a8", "reinforce": "#e28b35", "ppo": "#378a66", "a2c": "#8557a8"}
+    for algorithm, group in ((name, [r for r in results if r["algorithm"] == name]) for name in best):
+        xs = np.arange(len(group))
+        ys = [float(row["mean_reward"]) for row in group]
+        errors = [float(row.get("std_reward", 0)) for row in group]
+        ax.errorbar(xs, ys, yerr=errors, fmt="o", label=algorithm.upper(), color=colors[algorithm], capsize=2)
+        for x, row in zip(xs, group):
+            if row["config_id"] == best[algorithm]["config_id"]:
+                ax.scatter([x], [float(row["mean_reward"])], s=90, marker="*", color=colors[algorithm], zorder=5)
+    ax.set_title("Validation reward by hyperparameter configuration")
+    ax.set_xlabel("Configuration index within algorithm (star marks selected config)")
+    ax.set_ylabel("Mean reward over validation episodes")
+    ax.grid(alpha=.2)
+    ax.legend(frameon=False)
+    validation.savefig(output / "hyperparameter_validation.png", dpi=180)
+
+    curves, (reward_ax, loss_ax) = plt.subplots(2, 1, figsize=(10, 7), sharex=True, constrained_layout=True)
+    entropy_fig, entropy_ax = plt.subplots(figsize=(10, 5.5), constrained_layout=True)
+    for algorithm, row in best.items():
+        log_path = experiment_dir / "logs" / f"{row['config_id']}.csv"
+        log = _read_rows(log_path)
+        if not log:
+            continue
+        x = [float(item["step"]) for item in log]
+        reward_col = "episode_reward" if algorithm == "dqn" else "rollout_reward"
+        if reward_col in log[0]:
+            reward_ax.plot(x, [float(item[reward_col]) for item in log], label=algorithm.upper(), color=colors[algorithm])
+        if "mean_loss" in log[0]:
+            loss_ax.plot(x, [float(item["mean_loss"]) for item in log], label=algorithm.upper(), color=colors[algorithm])
+        if algorithm != "dqn" and "mean_policy_entropy" in log[0]:
+            entropy_ax.plot(x, [float(item["mean_policy_entropy"]) for item in log], label=algorithm.upper(), color=colors[algorithm])
+    reward_ax.set_title("Training episodic / rollout reward")
+    reward_ax.set_ylabel("Reward")
+    reward_ax.grid(alpha=.2)
+    reward_ax.legend(frameon=False)
+    loss_ax.set_title("Optimization objective / loss")
+    loss_ax.set_xlabel("Environment steps")
+    loss_ax.set_ylabel("Mean loss")
+    loss_ax.grid(alpha=.2)
+    loss_ax.legend(frameon=False)
+    curves.savefig(output / "training_convergence_and_loss.png", dpi=180)
+    entropy_ax.set_title("Policy-gradient action entropy during training")
+    entropy_ax.set_xlabel("Environment steps")
+    entropy_ax.set_ylabel("Mean categorical entropy (nats)")
+    entropy_ax.grid(alpha=.2)
+    if entropy_ax.lines:
+        entropy_ax.legend(frameon=False)
+    entropy_fig.savefig(output / "policy_gradient_entropy.png", dpi=180)
+    return {"hyperparameter_validation": validation, "training_curves": curves, "policy_entropy": entropy_fig}
+
+
+def _interpret_results(rows: list[dict], policies: list[str]) -> str:
+    learned = {"dqn", "reinforce", "ppo", "a2c"} & set(policies)
+    baselines = set(policies) - learned
+    lines = ["This comparison is descriptive. Scenario averages use the supplied evaluation episodes, and no significance test is claimed.", ""]
+    if learned and baselines:
+        by_key = {(row["scenario"], row["policy"]): row for row in rows}
+        for scenario in dict.fromkeys(row["scenario"] for row in rows):
+            best_rl = max(learned, key=lambda policy: float(by_key[(scenario, policy)]["episode_reward_mean"]))
+            best_base = max(baselines, key=lambda policy: float(by_key[(scenario, policy)]["episode_reward_mean"]))
+            rl_score = float(by_key[(scenario, best_rl)]["episode_reward_mean"])
+            base_score = float(by_key[(scenario, best_base)]["episode_reward_mean"])
+            lines.append(f"{scenario.replace('_', ' ').title()}: best learned policy {best_rl} ({rl_score:.2f}); best baseline {best_base} ({base_score:.2f}).")
+        lines.append("")
+    lines.append("The 40-run tuning results select configurations on validation reward; scenario evaluation is separate but remains small-sample. Training reward, loss, and policy entropy show learning dynamics, while scenario metrics test transfer to changed demand and resource assumptions. None is a clinical outcome.")
+    lines.append("")
+    lines.append("All arrivals, travel times, service capabilities, capacities, and lengths of stay are synthetic assumptions. The model is not clinically validated and results must not be generalized to real facilities. Reward weights do not represent patient outcomes or mortality reduction. Larger independent seed sets and domain validation are required before stronger conclusions.")
+    return "\n".join(lines)
 
 
 def _page(pdf: PdfPages, title: str, text: str, figure=None) -> None:

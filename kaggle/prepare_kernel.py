@@ -18,6 +18,7 @@ def main() -> None:
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
     for source in ("environment", "training"):
         shutil.copytree(ROOT / source, STAGING / source, dirs_exist_ok=True, ignore=ignore)
+    shutil.copy2(ROOT / "kaggle" / "run_experiments.py", STAGING / "run_experiments.py")
 
     bundle_buffer = BytesIO()
     with zipfile.ZipFile(bundle_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:

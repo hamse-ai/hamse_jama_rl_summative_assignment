@@ -87,3 +87,14 @@ def test_snapshot_contains_json_friendly_network_state():
     assert len(snapshot["ambulances"]) == 2
     assert snapshot["patients"][0]["status"] == "waiting"
     assert snapshot["patients"][0]["requirements"]
+
+
+def test_transit_time_has_per_step_reward_cost():
+    env = MaternRouteEnv(EnvironmentConfig(arrival_probability=0.0))
+    _, info = env.reset(seed=19)
+    action = next(int(action) for action in np.flatnonzero(info["action_mask"]) if action)
+    env.step(action)
+
+    _, reward, _, _, _ = env.step(0)
+
+    assert reward == -0.02

@@ -32,6 +32,8 @@ tests/         Environment and training checks
 
 The Gymnasium environment, all four RL trainers, baseline evaluation, scenario evaluation, and Three.js visualization are implemented. Kaggle hyperparameter experiments have completed; see the Kaggle experiment section for the selected checkpoints and results.
 
+The full state/action and reward rationale, termination semantics, feature-by-feature provenance and normalization, and observation-to-agent data path are documented in [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md).
+
 ## DQN training
 
 Install the optional training dependencies and start a run:
@@ -126,7 +128,7 @@ kaggle kernels output hamzajama1/maternroute-rl-hyperparameter-experiments -p ou
 
 The kernel includes a bundled source fallback for Kaggle sessions where internet access is unavailable and TorchRL cannot be installed; local development still uses TorchRL when installed.
 
-The completed run trained 40 configurations (10 per algorithm), each for 20,000 environment steps. Best validation configurations were DQN `dqn_04` (mean reward 120.93), REINFORCE `reinforce_03` (99.82), PPO `ppo_10` (117.52), and A2C `a2c_04` (114.16), measured on five validation episodes. Their checkpoints are copied to `models/`; full outputs are in `outputs/kaggle/maternroute_experiments/`. The run log reported `torch.cuda=False`, so Kaggle executed this run on CPU despite the requested T4 accelerator. Scenario comparisons use ten evaluation episodes and are preliminary.
+The initial Kaggle run trained 40 configurations (10 per algorithm), each for 20,000 environment steps. That first sweep is preserved under `outputs/kaggle/`. An updated sweep is being prepared with algorithm-specific controls and training-entropy recording. Best checkpoints are copied to `models/`; final scores should be taken from the latest experiment output. The previous run log reported `torch.cuda=False`, so Kaggle executed on CPU despite the requested T4 accelerator.
 
 ## Baseline evaluation
 
