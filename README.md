@@ -128,7 +128,9 @@ kaggle kernels output hamzajama1/maternroute-rl-hyperparameter-experiments -p ou
 
 The kernel includes a bundled source fallback for Kaggle sessions where internet access is unavailable and TorchRL cannot be installed; local development still uses TorchRL when installed.
 
-The initial Kaggle run trained 40 configurations (10 per algorithm), each for 20,000 environment steps. That first sweep is preserved under `outputs/kaggle/`. An updated sweep is being prepared with algorithm-specific controls and training-entropy recording. Best checkpoints are copied to `models/`; final scores should be taken from the latest experiment output. The previous run log reported `torch.cuda=False`, so Kaggle executed on CPU despite the requested T4 accelerator.
+The latest Kaggle run trained 40 configurations (10 per algorithm), each for 20,000 environment steps. The sweep varies DQN replay/exploration/target controls, REINFORCE return and normalization controls, PPO clipping/GAE/epochs, and A2C GAE/entropy/value weighting. PG training logs include rollout entropy. Selected configurations on five validation episodes: DQN `dqn_04` (118.57), REINFORCE `reinforce_03` (108.13), PPO `ppo_02` (126.30), A2C `a2c_09` (114.21). Their checkpoints are copied to `models/`; full logs, per-configuration results, report, and scenario outcomes are in `outputs/kaggle/maternroute_experiments/`.
+
+In the ten-episode scenario evaluation, PPO slightly exceeded FIFO in normal operations (108.49 vs 107.34 mean reward), DQN slightly exceeded nearest-compatible under resource shortage (81.14 vs 80.69), while nearest-compatible remained stronger in patient surge (-195.10 vs PPO -203.96). Under transport disruption, urgency-first had the highest mean reward (-38.16); nearest-compatible and DQN tied for highest completion rate (44.1%). These small-run differences are descriptive, not evidence of statistical significance. Kaggle reported `torch.cuda=False`, so training used CPU despite the requested T4 accelerator.
 
 ## Baseline evaluation
 
