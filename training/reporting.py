@@ -1,4 +1,4 @@
-"""Create publication-ready summary plots and a PDF from scenario CSV results."""
+"""Create summary plots and PDF/DOCX reports from scenario CSV results."""
 
 from __future__ import annotations
 
@@ -92,8 +92,109 @@ def create_report(
         _page(pdf, "Discussion and limitations", interpretation)
 
     _write_markdown(output / "maternroute_evaluation_report.md", rows, scenarios, policies, episodes, source)
+    _write_docx(output / "maternroute_evaluation_report.docx", rows, scenarios, policies, episodes, output, bool(training_figures))
     plt.close("all")
     return report_path
+
+
+def _write_docx(path: Path, rows: list[dict], scenarios: list[str], policies: list[str], episodes: int,
+                output: Path, include_training: bool) -> None:
+    """Write an editable Word version with the same result plots and tables."""
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.shared import Inches, Pt, RGBColor
+
+    document = Document()
+    section = document.sections[0]
+    section.top_margin = Inches(0.65)
+    section.bottom_margin = Inches(0.65)
+    section.left_margin = Inches(0.75)
+    section.right_margin = Inches(0.75)
+
+    normal = document.styles["Normal"]
+    normal.font.name = "Aptos"
+    normal.font.size = Pt(10)
+    normal.font.color.rgb = RGBColor(40, 55, 62)
+    for style_name in ("Title", "Heading 1", "Heading 2"):
+        document.styles[style_name].font.name = "Aptos Display"
+        document.styles[style_name].font.color.rgb = RGBColor(26, 91, 82)
+
+    title = document.add_heading("MaternRoute", 0)
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    subtitle = document.add_paragraph("Emergency Maternal Referral Allocation")
+    subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    subtitle.runs[0].bold = True
+    subtitle.runs[0].font.size = Pt(16)
+    detail = document.add_paragraph(f"Evaluation and training analysis\n{episodes} episodes per policy and scenario")
+    detail.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    note = document.add_paragraph(
+        "This report summarizes synthetic operational simulations. It does not estimate maternal mortality "
+        "or clinical outcomes and is not a clinical decision-support system."
+    )
+    note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    document.add_page_break()
+
+    document.add_heading("Study design", level=1)
+    document.add_paragraph(
+        "The simulation represents one district referral facility, three receiving hospitals, four active "
+        "patient slots, two ambulances, and 15-minute steps over a 24-hour episode. Patients arrive with "
+        "synthetic urgency and service requirements. Dispatches are permitted only when a compatible "
+        "hospital has capacity and an ambulance is available."
+    )
+    document.add_paragraph(f"Policies evaluated: {', '.join(policies)}.")
+    document.add_paragraph(f"Scenarios: {', '.join(s.replace('_', ' ') for s in scenarios)}.")
+    document.add_paragraph(
+        f"Episodes per policy/scenario: {episodes}. Scenario seeds are shared across policies, and "
+        "patient-demand randomness is separated from travel and stay-time randomness."
+    )
+
+    document.add_heading("Reward summary", level=1)
+    document.add_paragraph("Mean episode reward ± standard deviation across evaluation episodes.")
+    table = document.add_table(rows=1, cols=4)
+    table.style = "Light Shading Accent 1"
+    for cell, value in zip(table.rows[0].cells, ("Scenario", "Policy", "Mean reward", "SD")):
+        cell.text = value
+    for row in rows:
+        cells = table.add_row().cells
+        values = (row["scenario"].replace("_", " ").title(), row["policy"].replace("_", " "),
+                  f"{float(row['episode_reward_mean']):.2f}", f"{float(row['episode_reward_std']):.2f}")
+        for cell, value in zip(cells, values):
+            cell.text = value
+    document.add_paragraph(
+        "Reward combines dispatch and delivery incentives with waiting, travel, invalid-action, and "
+        "unresolved-referral penalties. These weights are experimental design choices, not clinical utilities."
+    )
+
+    plot_specs = [
+        ("episode_reward.png", "Mean episode reward", "Reward varies with operational conditions and the configured reward function."),
+        ("successful_referral_rate.png", "Referral completion", "Completion rate is completed transfers divided by generated referrals."),
+        ("average_waiting_time_steps.png", "Waiting time", "Each waiting-time step represents 15 minutes. Error bars show one standard deviation."),
+    ]
+    if include_training:
+        plot_specs.extend([
+            ("hyperparameter_validation.png", "Hyperparameter validation", "All forty configurations are shown using mean reward over validation episodes. The selected model is not an independent test result."),
+            ("training_convergence_and_loss.png", "Training curves and DQN objective", "Curves describe this run and do not guarantee convergence."),
+            ("policy_gradient_entropy.png", "Policy-gradient entropy", "Higher entropy indicates a broader action distribution; it is not a performance metric by itself."),
+        ])
+    for filename, heading, caption in plot_specs:
+        image_path = output / filename
+        if not image_path.is_file():
+            continue
+        document.add_page_break()
+        document.add_heading(heading, level=1)
+        document.add_paragraph(caption)
+        document.add_picture(str(image_path), width=Inches(6.5))
+
+    document.add_page_break()
+    document.add_heading("Discussion and limitations", level=1)
+    document.add_paragraph(_interpret_results(rows, policies))
+    document.add_paragraph(
+        "All arrivals, travel times, service capabilities, capacities, and lengths of stay are synthetic "
+        "assumptions. The model is not clinically validated and results must not be generalized to real "
+        "facilities. Reward weights do not represent patient outcomes or mortality reduction. Larger "
+        "independent seed sets and domain validation are required before stronger conclusions."
+    )
+    document.save(path)
 
 
 def _read_rows(path: Path) -> list[dict]:
