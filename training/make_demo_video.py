@@ -28,6 +28,7 @@ def make_demo_video(
     seed: int = 7,
     checkpoint: str | None = None,
     output: str | Path = "outputs/demo/maternroute_demo.mp4",
+    summary_csv: str | Path | None = None,
 ) -> Path:
     if scenario_name not in SCENARIOS:
         raise ValueError(f"Unknown scenario: {scenario_name}")
@@ -56,7 +57,11 @@ def make_demo_video(
         })
     env.close()
 
-    summary_path = Path("outputs/full_baseline_evaluation/scenario_summary.csv")
+    summary_path = Path(summary_csv) if summary_csv else Path(
+        "outputs/kaggle/maternroute_experiments/best_policy_scenarios/scenario_summary.csv"
+    )
+    if not summary_path.exists():
+        summary_path = Path("outputs/full_baseline_evaluation/scenario_summary.csv")
     reference = None
     if summary_path.exists():
         with summary_path.open(newline="", encoding="utf-8") as file:
@@ -141,7 +146,7 @@ def make_demo_video(
             f"\nLast action: {action_label}\n"
             f"Step reward: {frame['reward']:+.2f}\n"
             f"Total reward: {frame['total_reward']:+.2f}\n\n"
-            + (f"20-EPISODE BASELINE\nMean reward: {float(reference['episode_reward_mean']):.1f}\n"
+            + (f"{reference['episodes']}-EPISODE EVALUATION\nMean reward: {float(reference['episode_reward_mean']):.1f}\n"
                f"Completion: {float(reference['successful_referral_rate_mean']):.1%}\n"
                if reference else "Baseline comparison not loaded\n")
         )
@@ -163,10 +168,11 @@ def main() -> None:
     parser.add_argument("--scenario", default="normal", choices=tuple(SCENARIOS))
     parser.add_argument("--policy", default="nearest_compatible")
     parser.add_argument("--checkpoint")
+    parser.add_argument("--summary", help="Optional scenario summary CSV for the policy results panel")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--output", default="outputs/demo/maternroute_demo.mp4")
     args = parser.parse_args()
-    path = make_demo_video(args.policy, args.scenario, args.seed, args.checkpoint, args.output)
+    path = make_demo_video(args.policy, args.scenario, args.seed, args.checkpoint, args.output, args.summary)
     print(f"Saved demonstration video: {path}")
 
 

@@ -30,7 +30,7 @@ tests/         Environment and training checks
 - Configurable synthetic arrival, travel, and length-of-stay assumptions.
 - Random valid, FIFO, urgency-first, and nearest-compatible baseline policies.
 
-The environment, baselines, baseline evaluator, and masked DQN trainer are implemented. REINFORCE, PPO, and A2C trainers are the next training milestone, followed by scenario evaluation and visualization.
+The Gymnasium environment, all four RL trainers, baseline evaluation, scenario evaluation, and Three.js visualization are implemented. Kaggle hyperparameter experiments have completed; see the Kaggle experiment section for the selected checkpoints and results.
 
 ## DQN training
 
@@ -98,14 +98,14 @@ uv run --extra analysis python -m training.reporting \
   --output-dir outputs/reports
 ```
 
-The report generator includes all policies found in its input summary, so trained-agent comparisons can be added after full training. The current committed workflow run is baseline-only because the available RL checkpoints are smoke runs. A short MP4 demo can be generated with:
+The report generator includes all policies found in its input summary. The full Kaggle scenario run evaluates the selected checkpoint from each algorithm and includes them in the generated comparison report. Generate a video using a selected trained checkpoint with:
 
 ```bash
 uv run --extra analysis python -m training.make_demo_video \
-  --scenario normal --policy nearest_compatible
+  --scenario normal --policy ppo --checkpoint models/pg/ppo.pt
 ```
 
-The current artifacts are saved locally under `outputs/full_baseline_evaluation/`, `outputs/reports/`, and `outputs/demo/`; generated outputs are git-ignored.
+Generated reports and videos are saved under `outputs/` and are git-ignored.
 
 ## Kaggle experiments
 
@@ -126,6 +126,8 @@ kaggle kernels output hamzajama1/maternroute-rl-hyperparameter-experiments -p ou
 
 The kernel includes a bundled source fallback for Kaggle sessions where internet access is unavailable and TorchRL cannot be installed; local development still uses TorchRL when installed.
 
+The completed run trained 40 configurations (10 per algorithm), each for 20,000 environment steps. Best validation configurations were DQN `dqn_04` (mean reward 120.93), REINFORCE `reinforce_03` (99.82), PPO `ppo_10` (117.52), and A2C `a2c_04` (114.16), measured on five validation episodes. Their checkpoints are copied to `models/`; full outputs are in `outputs/kaggle/maternroute_experiments/`. The run log reported `torch.cuda=False`, so Kaggle executed this run on CPU despite the requested T4 accelerator. Scenario comparisons use ten evaluation episodes and are preliminary.
+
 ## Baseline evaluation
 
 Run all four baseline policies on the same episode seeds:
@@ -135,5 +137,3 @@ uv run python -m training.evaluation --episodes 20 --seed 7
 ```
 
 This writes per-episode records and mean/standard-deviation summaries to `outputs/baselines/`. Metrics include reward, referral waiting time, high-urgency waiting time, completion rate, travel time, ambulance and bed utilization, and allocation violations.
-
-Next components are baseline policies, metrics and scenario evaluation, then masked RL agents and the visualization service.
