@@ -27,7 +27,7 @@ def make_demo_video(
     scenario_name: str = "normal",
     seed: int = 7,
     checkpoint: str | None = None,
-    output: str | Path = "outputs/demo/maternroute_demo.mp4",
+    output: str | Path = "outputs/demo/hamse_jama_rl_summative_demo.mp4",
     summary_csv: str | Path | None = None,
 ) -> Path:
     if scenario_name not in SCENARIOS:
@@ -72,7 +72,7 @@ def make_demo_video(
     grid = fig.add_gridspec(1, 2, width_ratios=[1.8, 1], wspace=0.08)
     network = fig.add_subplot(grid[0, 0])
     dashboard = fig.add_subplot(grid[0, 1])
-    fig.suptitle("MaternRoute · Synthetic Referral Simulation", x=0.06, ha="left",
+    fig.suptitle("Hamse_Jama_rl_summative · Synthetic Referral Simulation", x=0.06, ha="left",
                  color="#e5efed", fontsize=18, fontweight="bold")
     fig.text(0.06, 0.91, "SIMULATED NETWORK · NOT A GEOGRAPHIC MAP", color="#8eaaa7", fontsize=9)
     dashboard.set_facecolor("#152229")
@@ -170,7 +170,7 @@ def main() -> None:
     parser.add_argument("--checkpoint")
     parser.add_argument("--summary", help="Optional scenario summary CSV for the policy results panel")
     parser.add_argument("--seed", type=int, default=7)
-    parser.add_argument("--output", default="outputs/demo/maternroute_demo.mp4")
+    parser.add_argument("--output", default="outputs/demo/hamse_jama_rl_summative_demo.mp4")
     args = parser.parse_args()
     path = make_demo_video(args.policy, args.scenario, args.seed, args.checkpoint, args.output, args.summary)
     print(f"Saved demonstration video: {path}")

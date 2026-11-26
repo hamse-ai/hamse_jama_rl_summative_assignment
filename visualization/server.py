@@ -1,4 +1,4 @@
-"""FastAPI WebSocket endpoint that streams MaternRoute simulation snapshots."""
+"""FastAPI WebSocket endpoint that streams project simulation snapshots."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from environment.custom_env import MaternRouteEnv
 from training.agents import load_agent
 from training.evaluation import POLICIES
 
-app = FastAPI(title="MaternRoute simulation")
+app = FastAPI(title="Hamse_Jama_rl_summative simulation")
 MODEL_PATHS = {
     "dqn": Path("models/dqn/best.pt"),
     "reinforce": Path("models/pg/reinforce.pt"),

@@ -65,9 +65,9 @@ def create_report(
     best_configs = _read_rows(experiment_dir / "hyperparameter_results.csv")
     training_figures = _training_figures(best_configs, experiment_dir, output) if best_configs else {}
 
-    report_path = output / "maternroute_evaluation_report.pdf"
-    with PdfPages(report_path, metadata={"Title": "MaternRoute Evaluation and Training Analysis", "Author": "MaternRoute research project"}) as pdf:
-        _page(pdf, "MaternRoute\nEmergency Maternal Referral Allocation",
+    report_path = output / "hamse_jama_rl_summative_evaluation_report.pdf"
+    with PdfPages(report_path, metadata={"Title": "Hamse_Jama_rl_summative Evaluation and Training Analysis", "Author": "Hamse_Jama_rl_summative research project"}) as pdf:
+        _page(pdf, "Hamse_Jama_rl_summative\nEmergency Maternal Referral Allocation",
               f"Baseline evaluation report\n\n{episodes} episodes per policy and scenario · Seeds from the configured evaluation run\n\n"
               "This report summarizes synthetic operational simulations. It does not estimate maternal mortality or clinical outcomes.")
         _page(pdf, "Study design",
@@ -91,8 +91,8 @@ def create_report(
         interpretation = _interpret_results(rows, policies)
         _page(pdf, "Discussion and limitations", interpretation)
 
-    _write_markdown(output / "maternroute_evaluation_report.md", rows, scenarios, policies, episodes, source)
-    _write_docx(output / "maternroute_evaluation_report.docx", rows, scenarios, policies, episodes, output, bool(training_figures))
+    _write_markdown(output / "hamse_jama_rl_summative_evaluation_report.md", rows, scenarios, policies, episodes, source)
+    _write_docx(output / "hamse_jama_rl_summative_evaluation_report.docx", rows, scenarios, policies, episodes, output, bool(training_figures))
     plt.close("all")
     return report_path
 
@@ -119,7 +119,7 @@ def _write_docx(path: Path, rows: list[dict], scenarios: list[str], policies: li
         document.styles[style_name].font.name = "Aptos Display"
         document.styles[style_name].font.color.rgb = RGBColor(26, 91, 82)
 
-    title = document.add_heading("MaternRoute", 0)
+    title = document.add_heading("Hamse_Jama_rl_summative", 0)
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
     subtitle = document.add_paragraph("Emergency Maternal Referral Allocation")
     subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -300,7 +300,7 @@ def _page(pdf: PdfPages, title: str, text: str, figure=None) -> None:
         axes = fig.add_axes([0.09, 0.25, 0.82, 0.48])
         axes.imshow(chart)
         axes.axis("off")
-    fig.text(0.09, 0.06, "MaternRoute · synthetic referral logistics research", fontsize=8, color="#65727c")
+    fig.text(0.09, 0.06, "Hamse_Jama_rl_summative · synthetic referral logistics research", fontsize=8, color="#65727c")
     pdf.savefig(fig)
     plt.close(fig)
 
@@ -318,7 +318,7 @@ def _reward_table(rows: list[dict], scenarios: list[str], policies: list[str]) -
 
 
 def _write_markdown(path: Path, rows: list[dict], scenarios: list[str], policies: list[str], episodes: int, source: Path) -> None:
-    lines = ["# MaternRoute evaluation report", "", f"Input: `{source}`", "",
+    lines = ["# Hamse_Jama_rl_summative evaluation report", "", f"Input: `{source}`", "",
              f"Episodes per policy and scenario: {episodes}.", "",
              "Synthetic logistics simulation only; not a clinical decision-support system.", "",
              "| Scenario | Policy | Mean reward | SD | Completion rate | Mean wait (steps) |",
@@ -334,7 +334,7 @@ def _write_markdown(path: Path, rows: list[dict], scenarios: list[str], policies
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build plots and a PDF from scenario evaluation CSV")
+    parser = argparse.ArgumentParser(description="Build plots and PDF/DOCX reports from scenario evaluation CSV")
     parser.add_argument("--summary", default="outputs/full_baseline_evaluation/scenario_summary.csv")
     parser.add_argument("--output-dir", default="outputs/reports")
     args = parser.parse_args()

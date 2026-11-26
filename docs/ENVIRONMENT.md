@@ -1,6 +1,6 @@
 # Environment design and observation provenance
 
-MaternRoute models a district referral coordinator who repeatedly chooses whether and how to dispatch one waiting referral. It is a synthetic logistics environment, not a clinical decision-support tool.
+Hamse_Jama_rl_summative models a district referral coordinator who repeatedly chooses whether and how to dispatch one waiting referral. It is a synthetic logistics environment, not a clinical decision-support tool.
 
 ## Why this is a sequential RL problem
 
