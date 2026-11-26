@@ -90,7 +90,7 @@ Open the local Vite address printed by npm. Select an operating scenario and bas
 
 ## Research outputs
 
-Run a 20-episode baseline comparison across all scenarios and create the plots and seven-page PDF report:
+Run a 20-episode baseline comparison across all scenarios and create comparison plots and a PDF report:
 
 ```bash
 uv run python -m training.scenario_evaluation --episodes 20 --seed 2026 \
@@ -108,6 +108,16 @@ uv run --extra analysis python -m training.make_demo_video \
 ```
 
 Generated reports and videos are saved under `outputs/` and are git-ignored.
+
+Build the summative assignment report using the course template (the command creates editable DOCX and PDF files; PDF conversion uses LibreOffice):
+
+```bash
+uv run --extra analysis python -m training.assignment_report \
+  --student-name "Hamse Jama" \
+  --output-dir outputs/reports
+```
+
+Add `--video-url` and `--github-url` when those links are ready. Hyperparameter results, training logs, and held-out scenario summaries are read from the latest Kaggle outputs by default.
 
 ## Kaggle experiments
 
